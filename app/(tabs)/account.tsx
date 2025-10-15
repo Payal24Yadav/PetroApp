@@ -1,36 +1,62 @@
 // app/(tabs)/account.tsx
 import { useRouter } from "expo-router";
+import { SafeAreaView } from "react-native-safe-area-context";
 import {
-  SafeAreaView,
   StyleSheet,
   Text,
   View,
   TouchableOpacity,
   ScrollView,
   Image,
+  StatusBar,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useUser } from "../../context/UserContext";
 
+// Modern Color Palette
+const Colors = {
+  primary: "#10316B", // Indigo
+  secondary: "#10B981", // Emerald
+  background: "#F9FAFB",
+  card: "#FFFFFF",
+  textPrimary: "#1F2937", // Dark Gray
+  textSecondary: "#6B7280", // Medium Gray
+  danger: "#EF4444",
+  lightGray: "#E5E7EB",
+};
+
 export default function AccountScreen() {
   const { user, logout } = useUser();
   const router = useRouter();
-
   const isLoggedIn = !!user;
 
   return (
     <SafeAreaView style={styles.container}>
-      <ScrollView contentContainerStyle={{ paddingBottom: 30 }}>
+      <StatusBar barStyle="light-content" backgroundColor={Colors.primary} />
+
+      {/*  Fixed Header Area */}
+      <View style={styles.headerContainer}>
+        <View style={styles.header}>
+          <Text style={styles.headerTitle}>Profile</Text>
+        </View>
+      </View>
+
+      {/* Scrollable content below header */}
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
         {/* Profile Header */}
         <View style={styles.profileHeader}>
           <Image
             source={{
-              uri: user?.avatar || "https://cdn-icons-png.flaticon.com/512/3135/3135715.png",
+              uri:
+                user?.avatar ||
+                "https://cdn-icons-png.flaticon.com/512/3135/3135715.png",
             }}
             style={styles.avatar}
           />
-          {/* {console.log("user",user)} */}
-          <View style={{ flex: 1 }}>
+          <View style={{ flex: 1, marginLeft: 16 }}>
             {isLoggedIn ? (
               <>
                 <Text style={styles.name}>{user.name}</Text>
@@ -38,8 +64,12 @@ export default function AccountScreen() {
               </>
             ) : (
               <>
-                <Text style={styles.name}>Guest User</Text>
-                <TouchableOpacity style={styles.loginBtn} onPress={() => router.push("/login")}>
+                <Text style={styles.name}>Welcome, Guest 👋</Text>
+                <TouchableOpacity
+                  style={styles.loginBtn}
+                  onPress={() => router.push("/login")}
+                  activeOpacity={0.7}
+                >
                   <Text style={styles.loginText}>Login / Sign Up</Text>
                 </TouchableOpacity>
               </>
@@ -47,69 +77,111 @@ export default function AccountScreen() {
           </View>
         </View>
 
-        {/* My Orders - Only for logged in users */}
+        {/* My Orders Section */}
         {isLoggedIn && (
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>My Orders</Text>
             <TouchableOpacity
               style={styles.row}
               onPress={() => router.push("/orders")}
+              activeOpacity={0.7}
             >
-              <Ionicons name="cube-outline" size={22} color="#0A84FF" />
+              <Ionicons name="cube-outline" size={24} color={Colors.primary} />
               <Text style={styles.rowText}>All Orders</Text>
+              <Ionicons
+                name="chevron-forward-outline"
+                size={20}
+                color={Colors.textSecondary}
+                style={styles.chevron}
+              />
             </TouchableOpacity>
+
+            <View style={styles.rowSeparator} />
+
             <TouchableOpacity
               style={styles.row}
-              onPress={() => router.push("/orders?filter=returns")}
+              onPress={() => router.push("/return")}
+              activeOpacity={0.7}
             >
-              <Ionicons name="refresh-outline" size={22} color="#0A84FF" />
+              <Ionicons
+                name="refresh-circle-outline"
+                size={24}
+                color={Colors.primary}
+              />
               <Text style={styles.rowText}>Returns & Replacements</Text>
+              <Ionicons
+                name="chevron-forward-outline"
+                size={20}
+                color={Colors.textSecondary}
+                style={styles.chevron}
+              />
             </TouchableOpacity>
           </View>
         )}
 
-        {/* Account Settings - Only for logged in users */}
-        {isLoggedIn && (
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Account Settings</Text>
-            <TouchableOpacity
-              style={styles.row}
-              onPress={() => router.push("/notification")}
-            >
-              <Ionicons name="person-outline" size={22} color="#0A84FF" />
-              <Text style={styles.rowText}>Notification Setting</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.row}
-              onPress={() => router.push("/addresses")}
-            >
-              <Ionicons name="location-outline" size={22} color="#0A84FF" />
-              <Text style={styles.rowText}>Saved Addresses</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.row}
-              onPress={() => router.push("/payment")}
-            >
-              <Ionicons name="card-outline" size={22} color="#0A84FF" />
-              <Text style={styles.rowText}>Payment Methods</Text>
-            </TouchableOpacity>
-          </View>
-        )}
-
-        {/* Support Section - Always visible */}
+        {/* Support Section */}
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Support</Text>
-          <TouchableOpacity style={styles.row} onPress={() => router.push("/term")}>
-            <Ionicons name="help-circle-outline" size={22} color="#0A84FF" />
+
+          <TouchableOpacity
+            style={styles.row}
+            onPress={() => router.push("/term")}
+            activeOpacity={0.7}
+          >
+            <Ionicons
+              name="document-text-outline"
+              size={24}
+              color={Colors.textSecondary}
+            />
             <Text style={styles.rowText}>Terms & Conditions</Text>
+            <Ionicons
+              name="chevron-forward-outline"
+              size={20}
+              color={Colors.textSecondary}
+              style={styles.chevron}
+            />
           </TouchableOpacity>
-          <TouchableOpacity style={styles.row} onPress={() => router.push("/privacy")}>
-            <Ionicons name="chatbubble-outline" size={22} color="#0A84FF" />
+
+          <View style={styles.rowSeparator} />
+
+          <TouchableOpacity
+            style={styles.row}
+            onPress={() => router.push("/privacy")}
+            activeOpacity={0.7}
+          >
+            <Ionicons
+              name="lock-closed-outline"
+              size={24}
+              color={Colors.textSecondary}
+            />
             <Text style={styles.rowText}>Privacy Policy</Text>
+            <Ionicons
+              name="chevron-forward-outline"
+              size={20}
+              color={Colors.textSecondary}
+              style={styles.chevron}
+            />
           </TouchableOpacity>
-          <TouchableOpacity style={styles.row} onPress={() => router.push("/contact")}>
-            <Ionicons name="chatbubble-outline" size={22} color="#0A84FF" />
+
+          <View style={styles.rowSeparator} />
+
+          <TouchableOpacity
+            style={styles.row}
+            onPress={() => router.push("/contact")}
+            activeOpacity={0.7}
+          >
+            <Ionicons
+              name="call-outline"
+              size={24}
+              color={Colors.textSecondary}
+            />
             <Text style={styles.rowText}>Contact Us</Text>
+            <Ionicons
+              name="chevron-forward-outline"
+              size={20}
+              color={Colors.textSecondary}
+              style={styles.chevron}
+            />
           </TouchableOpacity>
         </View>
 
@@ -121,8 +193,9 @@ export default function AccountScreen() {
               logout();
               router.replace("/login");
             }}
+            activeOpacity={0.8}
           >
-            <Ionicons name="log-out-outline" size={22} color="#fff" />
+            <Ionicons name="log-out-outline" size={24} color="#fff" />
             <Text style={styles.logoutText}>Logout</Text>
           </TouchableOpacity>
         )}
@@ -131,71 +204,139 @@ export default function AccountScreen() {
   );
 }
 
+// --- Styles ---
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#F9FAFB" },
+  container: {
+    flex: 1,
+    backgroundColor: Colors.background,
+  },
+
+  headerContainer: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 10,
+  },
+  header: {
+    // marginTop:0,
+    backgroundColor: Colors.primary,
+    paddingVertical: 18,
+    alignItems: "center",
+    justifyContent: "center",
+    borderBottomLeftRadius: 10,
+    borderBottomRightRadius: 16,
+    elevation: 6,
+    shadowColor: Colors.primary,
+    shadowOpacity: 0.3,
+    shadowOffset: { width: 0, height: 4 },
+    shadowRadius: 6,
+  },
+  headerTitle: {
+    color: "#fff",
+    fontSize: 20,
+    fontWeight: "700",
+    letterSpacing: 0.5,
+  },
+
+  scrollContent: {
+    paddingTop: 90, // Add top space for fixed header
+    paddingBottom: 40,
+  },
+
   profileHeader: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#fff",
+    backgroundColor: Colors.card,
     padding: 20,
-    margin: 10,
-    borderRadius: 12,
+    marginHorizontal: 16,
+    marginBottom: 20,
+    borderRadius: 16,
     shadowColor: "#000",
-    shadowOpacity: 0.05,
-    shadowOffset: { width: 0, height: 2 },
-    shadowRadius: 3,
-    elevation: 2,
+    shadowOpacity: 0.1,
+    shadowOffset: { width: 0, height: 8 },
+    shadowRadius: 10,
+    elevation: 8,
   },
-  avatar: { width: 70, height: 70, borderRadius: 35, marginRight: 12 },
-  name: { fontSize: 18, fontWeight: "700" },
-  email: { fontSize: 14, color: "#6B7280" },
+  avatar: {
+    width: 80,
+    height: 80,
+    borderRadius: 40,
+    borderWidth: 3,
+    borderColor: Colors.lightGray,
+  },
+  name: { fontSize: 20, fontWeight: "700", color: Colors.textPrimary },
+  email: { fontSize: 15, color: Colors.textSecondary, marginTop: 4 },
   loginBtn: {
-    marginTop: 6,
-    backgroundColor: "#0A84FF",
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    alignSelf: "flex-start",
-  },
-  loginText: { color: "#fff", fontWeight: "600", fontSize: 14 },
-  section: {
-    backgroundColor: "#fff",
-    marginHorizontal: 10,
-    marginBottom: 12,
-    paddingVertical: 12,
+    marginTop: 10,
+    backgroundColor: Colors.primary,
+    borderRadius: 10,
     paddingHorizontal: 16,
-    borderRadius: 12,
+    paddingVertical: 8,
+    alignSelf: "flex-start",
+    shadowColor: Colors.primary,
+    shadowOpacity: 0.3,
+    shadowOffset: { width: 0, height: 4 },
+    shadowRadius: 5,
+    elevation: 4,
+  },
+  loginText: { color: "#fff", fontWeight: "700", fontSize: 15 },
+
+  section: {
+    backgroundColor: Colors.card,
+    marginHorizontal: 16,
+    marginBottom: 16,
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+    borderRadius: 16,
     shadowColor: "#000",
-    shadowOpacity: 0.05,
-    shadowOffset: { width: 0, height: 2 },
-    shadowRadius: 3,
-    elevation: 2,
+    shadowOpacity: 0.08,
+    shadowOffset: { width: 0, height: 4 },
+    shadowRadius: 6,
+    elevation: 4,
   },
   sectionTitle: {
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: "700",
-    marginBottom: 10,
-    color: "#374151",
+    marginBottom: 8,
+    paddingTop: 8,
+    color: Colors.textPrimary,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.lightGray,
+    paddingBottom: 12,
   },
   row: {
     flexDirection: "row",
     alignItems: "center",
-    paddingVertical: 10,
+    paddingVertical: 14,
   },
   rowText: {
-    marginLeft: 10,
-    fontSize: 15,
-    color: "#111827",
+    marginLeft: 15,
+    fontSize: 16,
+    color: Colors.textPrimary,
+    flex: 1,
   },
+  rowSeparator: {
+    height: 1,
+    backgroundColor: Colors.lightGray,
+    marginLeft: 40,
+  },
+  chevron: { marginLeft: "auto" },
+
   logoutBtn: {
     flexDirection: "row",
-    backgroundColor: "#EF4444",
+    backgroundColor: Colors.danger,
     marginHorizontal: 16,
-    marginTop: 16,
-    borderRadius: 10,
+    marginTop: 20,
+    borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
-    paddingVertical: 12,
+    paddingVertical: 14,
+    shadowColor: Colors.danger,
+    shadowOpacity: 0.4,
+    shadowOffset: { width: 0, height: 6 },
+    shadowRadius: 8,
+    elevation: 6,
   },
-  logoutText: { color: "#fff", fontWeight: "700", marginLeft: 6 },
+  logoutText: { color: "#fff", fontWeight: "700", fontSize: 16, marginLeft: 8 },
 });

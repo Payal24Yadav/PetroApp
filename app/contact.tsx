@@ -1,4 +1,3 @@
-// app/contact.tsx
 import React, { useEffect, useRef, useState } from "react";
 import {
   View,
@@ -7,25 +6,27 @@ import {
   TouchableOpacity,
   Linking,
   ScrollView,
-  TextInput,
-  Alert,
   KeyboardAvoidingView,
   Platform,
   Animated,
   Easing,
   Pressable,
+  Modal,
 } from "react-native";
 import { Ionicons, MaterialIcons, FontAwesome } from "@expo/vector-icons";
 
 export default function ContactScreen() {
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [message, setMessage] = useState("");
+  const [isWhatsAppModalVisible, setWhatsAppModalVisible] = useState(false);
 
   // Animated values
   const cardsAnim = useRef(new Animated.Value(0)).current;
   const socialAnim = useRef(new Animated.Value(0)).current;
-  const cardScales = useRef([new Animated.Value(1), new Animated.Value(1), new Animated.Value(1), new Animated.Value(1)]).current;
+  const cardScales = useRef([
+    new Animated.Value(1),
+    new Animated.Value(1),
+    new Animated.Value(1),
+    new Animated.Value(1),
+  ]).current;
 
   useEffect(() => {
     Animated.timing(cardsAnim, {
@@ -36,8 +37,16 @@ export default function ContactScreen() {
     }).start(() => {
       Animated.loop(
         Animated.sequence([
-          Animated.timing(socialAnim, { toValue: 1, duration: 550, useNativeDriver: true }),
-          Animated.timing(socialAnim, { toValue: 0, duration: 550, useNativeDriver: true }),
+          Animated.timing(socialAnim, {
+            toValue: 1,
+            duration: 550,
+            useNativeDriver: true,
+          }),
+          Animated.timing(socialAnim, {
+            toValue: 0,
+            duration: 550,
+            useNativeDriver: true,
+          }),
         ])
       ).start();
     });
@@ -45,22 +54,8 @@ export default function ContactScreen() {
 
   const handlePress = (url: string) => {
     Linking.openURL(url).catch(() => {
-      Alert.alert("Unable to open this link");
+      alert("Unable to open this link");
     });
-  };
-
-  const handleSubmit = () => {
-    if (!name.trim() || !email.trim() || !message.trim()) {
-      Alert.alert("Validation Error", "Please fill in all fields.");
-      return;
-    }
-    const emailPattern = /\S+@\S+\.\S+/;
-    if (!emailPattern.test(email)) {
-      Alert.alert("Invalid Email", "Please enter a valid email address.");
-      return;
-    }
-    Alert.alert("Message Sent", `Thank you, ${name}! Your message has been sent successfully.`);
-    setName(""); setEmail(""); setMessage("");
   };
 
   const animateCardPress = (index: number, toValue: number) => {
@@ -74,57 +69,101 @@ export default function ContactScreen() {
 
   const cardContainerStyle = (index: number) => ({
     transform: [
-      { translateX: cardsAnim.interpolate({ inputRange: [0, 1], outputRange: [40 + index * 10, 0] }) }
+      {
+        translateX: cardsAnim.interpolate({
+          inputRange: [0, 1],
+          outputRange: [40 + index * 10, 0],
+        }),
+      },
     ],
     opacity: cardsAnim,
   });
 
-  const socialScale = socialAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 1.12] });
+  const socialScale = socialAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1, 1.12],
+  });
+
+  // WhatsApp contacts
+  const whatsappContacts = [
+    { name: "Support Team 1", number: "919977716698" },
+    { name: "Support Team 2", number: "919039033622" },
+    
+  ];
+
+  // Handle WhatsApp selection
+  const openWhatsApp = (number: string) => {
+    const msg = encodeURIComponent("Hello, I need some help!");
+    Linking.openURL(`https://wa.me/${number}?text=${msg}`);
+    setWhatsAppModalVisible(false);
+  };
 
   return (
     <KeyboardAvoidingView
       style={{ flex: 1, backgroundColor: "#f2f4f8" }}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
-      {/* Fixed Header */}
+      {/* Header */}
       <View style={styles.headerContainer}>
         <Text style={styles.header}>Contact Us</Text>
-        <Text style={styles.subHeader}>Reach out to us any time — we usually reply within 24 hours.</Text>
+        <Text style={styles.subHeader}>
+          Reach out to us any time — we usually reply within 24 hours.
+        </Text>
       </View>
 
-      {/* Scrollable Content */}
-      <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 36, paddingTop: 140 }} keyboardShouldPersistTaps="handled">
-        {/* Contact Methods */}
+      <ScrollView
+        contentContainerStyle={{
+          padding: 20,
+          paddingBottom: 36,
+          paddingTop: 140,
+        }}
+        keyboardShouldPersistTaps="handled"
+      >
+        {/* Contact Cards */}
         <View style={styles.methodsContainer}>
-          {[{
-            icon: <Ionicons name="call" size={28} color="#2874f0" />,
-            title: "Call Us",
-            desc: "+91 9691365052",
-            url: "tel:+9196913650"
-          },{
-            icon: <MaterialIcons name="email" size={28} color="#e63946" />,
-            title: "Email",
-            desc: "support@patelhimanshu60006",
-            url: "mailto:patelhimanshu60006@gmail.com"
-          },{
-            icon: <FontAwesome name="whatsapp" size={28} color="#25D366" />,
-            title: "WhatsApp",
-            desc: "Chat with us instantly",
-            url: "https://wa.me/919691365052"
-          },{
-            icon: <Ionicons name="location" size={28} color="#f77f00" />,
-            title: "Our Office",
-            desc: "STANDARD PETRO INDIA PVT.LTD",
-            url: null
-          }].map((item, index) => (
-            <Animated.View key={index} style={[styles.animatedCardWrapper, cardContainerStyle(index)]}>
-              {item.url ? (
+          {[
+            {
+              icon: <Ionicons name="call" size={28} color="#2874f0" />,
+              title: "Call Us",
+              desc: "+91 9977716698",
+              onPress: () => handlePress("tel:+919977716698"),
+            },
+            {
+              icon: <MaterialIcons name="email" size={28} color="#e63946" />,
+              title: "Email",
+              desc: "support@standardpetro.in@gmail.com",
+              onPress: () =>
+                handlePress("mailto:standardpetro.in@gmail.com"),
+            },
+            {
+              icon: <FontAwesome name="whatsapp" size={28} color="#25D366" />,
+              title: "WhatsApp",
+              desc: "Chat with us instantly",
+              onPress: () => setWhatsAppModalVisible(true), // open bottom sheet
+            },
+            {
+              icon: <Ionicons name="location" size={28} color="#f77f00" />,
+              title: "Our Office",
+              desc: "STANDARD PETRO INDIA PVT.LTD",
+              onPress: null,
+            },
+          ].map((item, index) => (
+            <Animated.View
+              key={index}
+              style={[styles.animatedCardWrapper, cardContainerStyle(index)]}
+            >
+              {item.onPress ? (
                 <Pressable
-                  onPress={() => handlePress(item.url!)}
+                  onPress={item.onPress}
                   onPressIn={() => animateCardPress(index, 0.96)}
                   onPressOut={() => animateCardPress(index, 1)}
                 >
-                  <Animated.View style={[styles.card, { transform: [{ scale: cardScales[index] }] }]}>
+                  <Animated.View
+                    style={[
+                      styles.card,
+                      { transform: [{ scale: cardScales[index] }] },
+                    ]}
+                  >
                     {item.icon}
                     <View style={styles.cardText}>
                       <Text style={styles.title}>{item.title}</Text>
@@ -133,7 +172,12 @@ export default function ContactScreen() {
                   </Animated.View>
                 </Pressable>
               ) : (
-                <Animated.View style={[styles.card, { transform: [{ scale: cardScales[index] }] }]}>
+                <Animated.View
+                  style={[
+                    styles.card,
+                    { transform: [{ scale: cardScales[index] }] },
+                  ]}
+                >
                   {item.icon}
                   <View style={styles.cardText}>
                     <Text style={styles.title}>{item.title}</Text>
@@ -150,11 +194,20 @@ export default function ContactScreen() {
           <Text style={styles.socialTitle}>Follow us</Text>
           <View style={styles.socialRow}>
             {[
-              { icon: <FontAwesome name="facebook-square" size={40} color="#1877F2" />, url: "https://facebook.com" },
-              { icon: <FontAwesome name="instagram" size={40} color="#C13584" />, url: "https://instagram.com" },
-              { icon: <FontAwesome name="twitter-square" size={40} color="#1DA1F2" />, url: "https://twitter.com" }
+              {
+                icon: (
+                  <FontAwesome name="instagram" size={40} color="#C13584" />
+                ),
+                url: "https://www.instagram.com/thepetroshop?igsh=NnBjY2JkdHB0ejNn",
+              },
             ].map((item, idx) => (
-              <Animated.View key={idx} style={{ transform: [{ scale: socialScale }], marginHorizontal: 6 }}>
+              <Animated.View
+                key={idx}
+                style={{
+                  transform: [{ scale: socialScale }],
+                  marginHorizontal: 6,
+                }}
+              >
                 <TouchableOpacity onPress={() => handlePress(item.url)}>
                   {item.icon}
                 </TouchableOpacity>
@@ -163,19 +216,44 @@ export default function ContactScreen() {
           </View>
         </View>
 
-        {/* Form */}
-        <View style={styles.formContainer}>
-          <Text style={styles.formHeader}>Send us a message</Text>
-          <TextInput placeholder="Your name" placeholderTextColor="#888" style={styles.input} value={name} onChangeText={setName} />
-          <TextInput placeholder="Your email" placeholderTextColor="#888" style={styles.input} value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" />
-          <TextInput placeholder="Your message" placeholderTextColor="#888" style={[styles.input, { height: 110, textAlignVertical: "top" }]} value={message} onChangeText={setMessage} multiline />
-          <TouchableOpacity style={styles.submitBtn} onPress={handleSubmit}>
-            <Text style={styles.submitText}>Send Message</Text>
-          </TouchableOpacity>
-        </View>
-
         <View style={{ height: 40 }} />
       </ScrollView>
+
+      {/*  WhatsApp Bottom Sheet */}
+      <Modal
+        transparent
+        visible={isWhatsAppModalVisible}
+        animationType="slide"
+        onRequestClose={() => setWhatsAppModalVisible(false)}
+      >
+        <Pressable
+          style={styles.modalOverlay}
+          onPress={() => setWhatsAppModalVisible(false)}
+        >
+          <View style={styles.bottomSheet}>
+            <Text style={styles.modalTitle}>Contact on WhatsApp</Text>
+            {whatsappContacts.map((c, i) => (
+              <TouchableOpacity
+                key={i}
+                style={styles.whatsappButton}
+                onPress={() => openWhatsApp(c.number)}
+              >
+                <FontAwesome name="whatsapp" size={22} color="#25D366" />
+                <Text style={styles.whatsappText}>{c.name}</Text>
+              </TouchableOpacity>
+            ))}
+
+            <TouchableOpacity
+              style={[styles.whatsappButton, { backgroundColor: "#eee" }]}
+              onPress={() => setWhatsAppModalVisible(false)}
+            >
+              <Text style={[styles.whatsappText, { color: "#111" }]}>
+                Cancel
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </Pressable>
+      </Modal>
     </KeyboardAvoidingView>
   );
 }
@@ -195,20 +273,69 @@ const styles = StyleSheet.create({
     borderBottomColor: "#ddd",
   },
   header: { fontSize: 28, fontWeight: "800", color: "#111827" },
-  subHeader: { marginTop: 6, fontSize: 15, color: "#6b7280", textAlign: "center", maxWidth: 520 },
-  container: { backgroundColor: "#f2f4f8", flex: 1 },
+  subHeader: {
+    marginTop: 6,
+    fontSize: 15,
+    color: "#6b7280",
+    textAlign: "center",
+    maxWidth: 520,
+  },
   methodsContainer: { marginBottom: 20, marginTop: 6 },
   animatedCardWrapper: { marginBottom: 12 },
-  card: { flexDirection: "row", alignItems: "center", backgroundColor: "#fff", padding: 16, borderRadius: 14, elevation: 6, shadowColor: "#000", shadowOpacity: 0.08, shadowRadius: 8, shadowOffset: { width: 0, height: 6 } },
+  card: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#fff",
+    padding: 16,
+    borderRadius: 14,
+    elevation: 6,
+    shadowColor: "#000",
+    shadowOpacity: 0.08,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 6 },
+  },
   cardText: { marginLeft: 14 },
   title: { fontSize: 16, fontWeight: "700", color: "#111827" },
   desc: { fontSize: 14, color: "#6b7280", marginTop: 2 },
-  socialContainer: { alignItems: "center", marginVertical: 18 },
-  socialTitle: { fontSize: 16, fontWeight: "700", color: "#111827", marginBottom: 12 },
+  socialContainer: { alignItems: "center", marginVertical: 50 },
+  socialTitle: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: "#111827",
+    marginBottom: 12,
+  },
   socialRow: { flexDirection: "row", justifyContent: "center", width: "100%" },
-  formContainer: { backgroundColor: "#fff", padding: 18, borderRadius: 14, elevation: 6, shadowColor: "#000", shadowOpacity: 0.06, shadowRadius: 8, shadowOffset: { width: 0, height: 6 } },
-  formHeader: { fontSize: 18, fontWeight: "800", marginBottom: 12, color: "#111827", textAlign: "center" },
-  input: { backgroundColor: "#f7f8fb", paddingHorizontal: 14, paddingVertical: 12, borderRadius: 10, marginBottom: 12, fontSize: 15, borderWidth: 1, borderColor: "#e6e9ef", color: "#111827" },
-  submitBtn: { backgroundColor: "#2874f0", paddingVertical: 14, borderRadius: 10, alignItems: "center", marginTop: 4 },
-  submitText: { color: "#fff", fontSize: 16, fontWeight: "800" }
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.3)",
+    justifyContent: "flex-end",
+  },
+  bottomSheet: {
+    backgroundColor: "#fff",
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    padding: 20,
+    paddingBottom: 40,
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: "700",
+    color: "#111827",
+    marginBottom: 12,
+  },
+  whatsappButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#e8f5e9",
+    borderRadius: 10,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    marginBottom: 10,
+  },
+  whatsappText: {
+    fontSize: 16,
+    fontWeight: "600",
+    color: "#111827",
+    marginLeft: 10,
+  },
 });

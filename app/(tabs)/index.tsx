@@ -19,19 +19,19 @@ import {
 } from "react-native";
 import * as Location from "expo-location";
 import axios from "axios";
-import { fetchProducts } from "../api/products";
+import { fetchProducts } from "../../src/products";
 import { Product } from "../../types";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 
-import { useCart } from "../../context/CartContext";
-
+import { CartItem, useCart } from "../../context/CartContext";
+import { useUser } from "../../context/UserContext";
 import logo from "../../assets/images/logo1.png";
-import Banner1 from "../../assets/images/banner1.png";
-import Banner2 from "../../assets/images/banner2.png";
-import DiscountPoster from "../../assets/images/banner3.png";
-
+const banner1 = require("../../assets/images/banner1.jpg");
+const banner2= require("../../assets/images/banner2.jpg");
+const discountPoster= require("../../assets/images/banner3.jpg");
 const screenWidth = Dimensions.get("window").width;
+const screenHeight = Dimensions.get("window").height; // Added for better modal sizing
 const HEADER_HEIGHT = 150;
 const BOTTOM_SAFE_PADDING = 100;
 
@@ -44,7 +44,10 @@ const ProductCard: React.FC<{
   const pressAnim = useRef(new Animated.Value(1)).current;
 
   const startPress = () =>
-    Animated.spring(pressAnim, { toValue: 0.96, useNativeDriver: true }).start();
+    Animated.spring(pressAnim, {
+      toValue: 0.96,
+      useNativeDriver: true,
+    }).start();
   const endPress = () =>
     Animated.spring(pressAnim, { toValue: 1, useNativeDriver: true }).start();
 
@@ -55,10 +58,20 @@ const ProductCard: React.FC<{
         : item.images[0]?.url ?? ""
       : "";
   return (
-    <Pressable onPress={() => onOpen(item)} onPressIn={startPress} onPressOut={endPress}>
-      <Animated.View style={[styles.card, { transform: [{ scale: pressAnim }] }]}>
+    <Pressable
+      onPress={() => onOpen(item)}
+      onPressIn={startPress}
+      onPressOut={endPress}
+    >
+      <Animated.View
+        style={[styles.card, { transform: [{ scale: pressAnim }] }]}
+      >
         {imgSrc ? (
-          <Image source={{ uri: imgSrc }} style={styles.image} resizeMode="cover" />
+          <Image
+            source={{ uri: imgSrc }}
+            style={styles.image}
+            resizeMode="cover"
+          />
         ) : (
           <View style={styles.imagePlaceholder}>
             <Text>No Image</Text>
@@ -67,14 +80,54 @@ const ProductCard: React.FC<{
         <Text style={styles.title} numberOfLines={2}>
           {item.title}
         </Text>
-        <Text style={styles.price}>₹{item.price?.toLocaleString("en-IN")}</Text>
-        <TouchableOpacity style={styles.addBtn} onPress={() => onAdd(item)}>
-          <Text style={styles.addBtnText}>Add to Cart</Text>
-        </TouchableOpacity>
+        <Text style={styles.price}>
+          ₹
+          {item.selectedVariant
+            ? item.selectedVariant.price.toLocaleString("en-IN")
+            : item.variants?.length
+            ? item.variants
+                .reduce(
+                  (min, v) => (v.price < min.price ? v : min),
+                  item.variants[0]
+                )
+                .price.toLocaleString("en-IN")
+            : item.price?.toLocaleString("en-IN")}
+        </Text>
+
+        {/* The Add to Cart button is commented out here as the primary action is to open the modal */}
+        {/* <TouchableOpacity style={styles.addBtn} onPress={() => onAdd(item)}>
+                    <Text style={styles.addBtnText}>Add to Cart</Text>
+                </TouchableOpacity> */}
       </Animated.View>
     </Pressable>
   );
 });
+
+const mapProductToCartItem = (product: Product): CartItem => {
+  // Ensure that if variants exist, a selection is made or the first one is used
+  let variant = product.selectedVariant;
+  if (!variant && product.variants?.length) {
+    // Fallback: If no variant is selected in the modal, use the first one available
+    variant = product.variants[0];
+  }
+
+  const item: CartItem = {
+    id: product._id || `temp-id-${Date.now()}`, // ensure id is always string
+    title: product.title + (variant ? ` (${variant.size})` : ""),
+    price: variant ? variant.price : product.price,
+    images: product.images ?? [],
+    quantity: 1,
+    variant: variant
+      ? {
+          ...variant,
+          // Ensure ID exists for the variant object itself
+          _id: variant._id || `v-temp-id-${Date.now()}`,
+          price: variant.price,
+        }
+      : undefined,
+  };
+  return item;
+};
 
 export default function Home() {
   const [products, setProducts] = useState<Product[]>([]);
@@ -82,15 +135,19 @@ export default function Home() {
   const [search, setSearch] = useState<string>("");
   const [location, setLocation] = useState<string>("Fetching location...");
   const [scrollX] = useState(new Animated.Value(0));
-  const [productModalVisible, setProductModalVisible] = useState<boolean>(false);
-  const [locationModalVisible, setLocationModalVisible] = useState<boolean>(false);
+  const [productModalVisible, setProductModalVisible] =
+    useState<boolean>(false);
+  const [locationModalVisible, setLocationModalVisible] =
+    useState<boolean>(false);
+  // Use an object state to ensure re-render when selectedVariant changes
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [expandedCategory, setExpandedCategory] = useState<string | null>(null);
   const [citySearch, setCitySearch] = useState<string>("");
   const [countryList, setCountryList] = useState<string[]>([]);
   const [verifyingLocation, setVerifyingLocation] = useState<boolean>(false);
+  const { user } = useUser();
   const router = useRouter();
-  const banners = [Banner1, Banner2, DiscountPoster];
+  const banners = [banner1, banner2, discountPoster];
 
   // useCart from context (shared global cart)
   const { cart, addToCart } = useCart();
@@ -99,7 +156,20 @@ export default function Home() {
     (async () => {
       try {
         const productData = await fetchProducts();
-        setProducts(productData || []);
+        // Assign a default selected variant if variants exist
+        const initialProducts = productData.map((p) => {
+          if (p.variants?.length && !p.selectedVariant) {
+            return {
+              ...p,
+              selectedVariant: p.variants.reduce(
+                (min, v) => (v.price < min.price ? v : min),
+                p.variants[0]
+              ),
+            };
+          }
+          return p;
+        });
+        setProducts(initialProducts || []);
         getCountries("https://countriesnow.space/api/v0.1/countries/");
       } catch (err) {
         console.error("Error fetching data:", err);
@@ -110,12 +180,12 @@ export default function Home() {
     getCurrentLocation();
   }, []);
 
-  // {console.log("product",products)}
-
   const getCountries = async (url: string) => {
     try {
       const response = await axios.get(url);
-      const indiaData = response.data.data.find((country: any) => country.country === "India");
+      const indiaData = response.data.data.find(
+        (country: any) => country.country === "India"
+      );
       if (indiaData && indiaData.cities) {
         setCountryList(indiaData.cities);
       } else {
@@ -156,7 +226,9 @@ export default function Home() {
         setLocation(`${city}, ${region}`);
       } else {
         setLocation(
-          `${loc.coords.latitude.toFixed(4)}, ${loc.coords.longitude.toFixed(4)}`
+          `${loc.coords.latitude.toFixed(4)}, ${loc.coords.longitude.toFixed(
+            4
+          )}`
         );
       }
     } catch (err) {
@@ -167,16 +239,43 @@ export default function Home() {
 
   const handleSearch = (text: string) => setSearch(text);
 
-  // Use addToCart from context. Merge quantities if needed here (simple push for now).
+  // Replace handleAddToCart with this
   const handleAddToCart = (product: Product) => {
-    // Ensure a quantity field exists
-    const itemToAdd = { ...product, quantity: product.quantity ?? 1 } as Product;
+    //  Check if user is logged in or not
+    if (!user) {
+      Alert.alert("Login Required", "Please login to add items to your cart.", [
+        {
+          text: "Go to Login",
+          onPress: () => router.push("/login"),
+        },
+        {
+          text: "Cancel",
+          style: "cancel",
+        },
+      ]);
+      return; // ❌ Stop here if user is not logged in
+    }
+
+    //  Apply default variant if none is selected
+    if (product.variants?.length && !product.selectedVariant) {
+      product.selectedVariant = product.variants.reduce(
+        (min, v) => (v.price < min.price ? v : min),
+        product.variants[0]
+      );
+    }
+
+    //  Add product to cart
+    const itemToAdd = mapProductToCartItem(product);
+    console.log("Adding to cart item:", itemToAdd);
     addToCart(itemToAdd);
-    Alert.alert("Added to Cart", `${product.title} has been added!`);
+
+    //  Show confirmation
+    Alert.alert("Added to Cart", `${itemToAdd.title} has been added!`);
   };
 
   const openProductModal = (product: Product) => {
-    setSelectedProduct(product);
+    // Ensure the product opened in the modal has a mutable copy for variant selection
+    setSelectedProduct({ ...product });
     setProductModalVisible(true);
   };
 
@@ -211,7 +310,11 @@ export default function Home() {
       } else {
         Alert.alert(
           "Location Mismatch",
-          `Your live location appears to be in ${liveCity ?? "an unknown location"}, not ${selectedCity}. Do you want to set the location to ${liveCity ?? "your current location"}?`,
+          `Your live location appears to be in ${
+            liveCity ?? "an unknown location"
+          }, not ${selectedCity}. Do you want to set the location to ${
+            liveCity ?? "your current location"
+          }?`,
           [
             {
               text: "Yes",
@@ -265,11 +368,27 @@ export default function Home() {
     a.localeCompare(b)
   );
 
-  const renderProductCategory = ({ item: category, index }: { item: string; index: number }) => (
+  const renderProductCategory = ({
+    item: category,
+    index,
+  }: {
+    item: string;
+    index: number;
+  }) => (
     <View style={{ marginBottom: 22 }}>
-      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+      <View
+        style={{
+          flexDirection: "row",
+          justifyContent: "space-between",
+          alignItems: "center",
+        }}
+      >
         <Text style={styles.categoryTitle}>{category}</Text>
-        <TouchableOpacity onPress={() => setExpandedCategory(expandedCategory === category ? null : category)}>
+        <TouchableOpacity
+          onPress={() =>
+            setExpandedCategory(expandedCategory === category ? null : category)
+          }
+        >
           <Text style={{ color: "#2874f0", fontWeight: "600", marginEnd: 10 }}>
             {expandedCategory === category ? "Show Less" : "See All"}
           </Text>
@@ -279,7 +398,12 @@ export default function Home() {
       {expandedCategory === category ? (
         <View style={styles.fullListContainer}>
           {groupedByCategory[category].map((item, itemIndex) => (
-            <ProductCard key={item.id ?? itemIndex.toString()} item={item} onOpen={openProductModal} onAdd={handleAddToCart} />
+            <ProductCard
+              key={item._id ?? itemIndex.toString()}
+              item={item}
+              onOpen={openProductModal}
+              onAdd={handleAddToCart}
+            />
           ))}
         </View>
       ) : (
@@ -287,18 +411,26 @@ export default function Home() {
           data={groupedByCategory[category].slice(0, 4)}
           horizontal
           showsHorizontalScrollIndicator={false}
-          keyExtractor={(item, index) => item.id ?? index.toString()}
+          keyExtractor={(item, index) => item._id ?? index.toString()}
           renderItem={({ item }) => (
-            <ProductCard item={item} onOpen={openProductModal} onAdd={handleAddToCart} />
+            <ProductCard
+              item={item}
+              onOpen={openProductModal}
+              onAdd={handleAddToCart}
+            />
           )}
-          contentContainerStyle={{ paddingVertical: 6 }}
-          ItemSeparatorComponent={() => <View style={{ width: 12 }} />}
-          scrollEnabled={false}
+          contentContainerStyle={{ paddingVertical: 6, paddingHorizontal: 7 }}
+          ItemSeparatorComponent={() => <View style={{ width: 10 }} />}
+          // scrollEnabled={false} // Removed for horizontal scroll
         />
       )}
       {index === 1 && (
         <View style={styles.midPageBanner}>
-          <Image source={DiscountPoster} style={styles.discountPosterImage} resizeMode="cover" />
+          <Image
+            source={discountPoster}
+            style={styles.discountPosterImage}
+            resizeMode="cover"
+          />
         </View>
       )}
     </View>
@@ -315,20 +447,18 @@ export default function Home() {
 
   return (
     <View style={styles.container}>
-      {/* Header */}
+      {/* Header (Absolute Positioning) */}
       <View style={styles.header}>
         <View style={styles.topHeader}>
           <Image source={logo} style={styles.logo} />
-          <TouchableOpacity 
-            style={styles.locationContainer} 
+          <TouchableOpacity
+            style={styles.locationContainer}
             onPress={() => setLocationModalVisible(true)}
           >
             <Text style={styles.locationText}>{location}</Text>
             <Text style={styles.selectDelivery}>Select delivery location</Text>
           </TouchableOpacity>
-          <TouchableOpacity
-            onPress={() => router.push({ pathname: "./cart" })}
-          >
+          <TouchableOpacity onPress={() => router.push({ pathname: "./cart" })}>
             <Ionicons name="cart-outline" size={28} color="#fff" />
             {cart.length > 0 && (
               <View style={styles.cartBadge}>
@@ -339,7 +469,12 @@ export default function Home() {
         </View>
 
         <View style={styles.searchContainer}>
-          <Ionicons name="search" size={20} color="#666" style={{ marginRight: 8 }} />
+          <Ionicons
+            name="search"
+            size={20}
+            color="#666"
+            style={{ marginRight: 8 }}
+          />
           <TextInput
             placeholder="Search for products..."
             placeholderTextColor="#999"
@@ -354,7 +489,7 @@ export default function Home() {
           )}
         </View>
       </View>
-      
+
       <FlatList
         data={sortedCategories}
         keyExtractor={(item) => item}
@@ -366,54 +501,162 @@ export default function Home() {
               horizontal
               pagingEnabled
               showsHorizontalScrollIndicator={false}
-              onScroll={Animated.event([{ nativeEvent: { contentOffset: { x: scrollX } } }], { useNativeDriver: false })}
+              onScroll={Animated.event(
+                [{ nativeEvent: { contentOffset: { x: scrollX } } }],
+                { useNativeDriver: false }
+              )}
               scrollEventThrottle={16}
               style={styles.bannerContainer}
             >
               {banners.map((banner, idx) => (
-                <Image key={idx} source={banner} style={styles.bannerImage} resizeMode="cover" />
+                <Image
+                  key={idx}
+                  source={banner}
+                  style={styles.bannerImage}
+                  resizeMode="cover"
+                />
               ))}
             </Animated.ScrollView>
           </>
         }
-        contentContainerStyle={{ paddingBottom: BOTTOM_SAFE_PADDING, paddingHorizontal: 7 }}
+        contentContainerStyle={{
+          paddingBottom: BOTTOM_SAFE_PADDING,
+          paddingHorizontal: 0,
+        }}
       />
-      
-      {/* Product Modal */}
+
+      {/* Product Modal (Fixed Height, No Scroll) - FIXED */}
       <Modal visible={productModalVisible} transparent animationType="slide">
         <View style={styles.modalContainer}>
           <View style={styles.modalContent}>
-            <TouchableOpacity style={styles.closeBtn} onPress={() => setProductModalVisible(false)}>
+            <TouchableOpacity
+              style={styles.closeBtn}
+              onPress={() => setProductModalVisible(false)}
+            >
               <Ionicons name="close" size={26} color="#333" />
             </TouchableOpacity>
 
             {selectedProduct && (
-              <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ alignItems: "center" }}>
-                <Image
-                  source={{
-                    uri:
-                      Array.isArray(selectedProduct.images) && selectedProduct.images.length > 0
-                        ? typeof selectedProduct.images[0] === "string"
-                          ? selectedProduct.images[0]
-                          : selectedProduct.images[0]?.url ?? ""
-                        : "",
-                  }}
-                  style={styles.modalImage}
-                  resizeMode="contain"
-                />
-                <Text style={styles.modalTitle}>{selectedProduct.title}</Text>
-                <Text style={styles.modalPrice}>₹{selectedProduct.price?.toLocaleString("en-IN")}</Text>
-                <Text style={styles.modalDesc}>{selectedProduct.description}</Text>
-                <TouchableOpacity
-                  style={[styles.addBtn, { width: "80%", marginTop: 10 }]}
-                  onPress={() => {
-                    handleAddToCart(selectedProduct);
-                    setProductModalVisible(false);
-                  }}
+              <View style={styles.modalDetailsWrapper}>
+                {/* Scrollable Content Area (Image, Title, Price, Description) */}
+                <ScrollView
+                  showsVerticalScrollIndicator={false}
+                  style={styles.scrollableContent}
+                  contentContainerStyle={{ alignItems: "center" }}
                 >
-                  <Text style={styles.addBtnText}>Add to Cart</Text>
-                </TouchableOpacity>
-              </ScrollView>
+                  <Image
+                    source={
+                      Array.isArray(selectedProduct.images) &&
+                      selectedProduct.images.length > 0
+                        ? typeof selectedProduct.images[0] === "string"
+                          ? { uri: selectedProduct.images[0] }
+                          : selectedProduct.images[0]?.url
+                          ? { uri: selectedProduct.images[0].url }
+                          : require("../../assets/images/logo1.png") // fallback image
+                        : require("../../assets/images/logo1.png") // fallback image
+                    }
+                    style={styles.modalImage}
+                    resizeMode="contain"
+                  />
+
+                  <Text style={styles.modalTitle} numberOfLines={2}>
+                    {selectedProduct.title}
+                  </Text>
+
+                  <Text style={styles.modalPrice}>
+                    ₹
+                    {selectedProduct.selectedVariant
+                      ? selectedProduct.selectedVariant.price.toLocaleString(
+                          "en-IN"
+                        )
+                      : selectedProduct.variants?.length
+                      ? selectedProduct.variants
+                          .reduce(
+                            (min, v) => (v.price < min.price ? v : min),
+                            selectedProduct.variants[0]
+                          )
+                          .price.toLocaleString("en-IN")
+                      : selectedProduct.price?.toLocaleString("en-IN")}
+                  </Text>
+
+                  <View style={styles.modalDescriptionInner}>
+                    <Text style={styles.modalDesc}>
+                      {selectedProduct.description}
+                    </Text>
+                  </View>
+                </ScrollView>
+
+                {/* Fixed Bottom Area (Variants and Button) */}
+                <View style={styles.fixedBottomContainer}>
+                  {/* Variants selection */}
+                  {selectedProduct.variants?.length ? (
+                    <View style={styles.variantSelectionContainer}>
+                      <Text style={styles.variantSelectionTitle}>
+                        Select Variant:
+                      </Text>
+                      <ScrollView
+                        horizontal={true}
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={{ alignItems: "center" }}
+                      >
+                        {selectedProduct.variants.map((v) => (
+                          <TouchableOpacity
+                            key={v._id ?? v.size}
+                            style={[
+                              styles.variantButton,
+                              selectedProduct.selectedVariant?._id === v._id
+                                ? styles.variantButtonSelected
+                                : {},
+                            ]}
+                            onPress={() => {
+                              setSelectedProduct((prev) => {
+                                if (!prev) return null;
+                                return { ...prev, selectedVariant: v };
+                              });
+                            }}
+                          >
+                            <Text
+                              style={{
+                                fontSize: 13,
+                                color:
+                                  selectedProduct.selectedVariant?._id === v._id
+                                    ? "#2874f0"
+                                    : "#333",
+                              }}
+                            >
+                              {v.size}
+                            </Text>
+                          </TouchableOpacity>
+                        ))}
+                      </ScrollView>
+                    </View>
+                  ) : null}
+
+                  <TouchableOpacity
+                    style={styles.modalAddBtn} // Use dedicated modal style for spacing
+                    onPress={() => {
+                      handleAddToCart(selectedProduct);
+                      setProductModalVisible(false);
+                    }}
+                  >
+                    {user ? (
+                      <TouchableOpacity
+                        style={styles.addBtn}
+                        onPress={() => handleAddToCart(selectedProduct)}
+                      >
+                        <Text style={styles.addBtnText}>Add to Cart</Text>
+                      </TouchableOpacity>
+                    ) : (
+                      <TouchableOpacity
+                        style={[styles.addBtn, { backgroundColor: "#10316B" }]}
+                        onPress={() => router.push("/login")}
+                      >
+                        <Text style={styles.addBtnText}>Login to Buy</Text>
+                      </TouchableOpacity>
+                    )}
+                  </TouchableOpacity>
+                </View>
+              </View>
             )}
           </View>
         </View>
@@ -424,13 +667,20 @@ export default function Home() {
         <View style={styles.modalContainer}>
           <View style={styles.locationModalContent}>
             <View style={styles.locationModalHeader}>
-              <Text style={styles.locationModalTitle}>Select Your Location</Text>
+              <Text style={styles.locationModalTitle}>
+                Select Your Location
+              </Text>
               <TouchableOpacity onPress={() => setLocationModalVisible(false)}>
                 <Ionicons name="close" size={26} color="#333" />
               </TouchableOpacity>
             </View>
             <View style={styles.searchContainer}>
-              <Ionicons name="search" size={20} color="#666" style={{ marginRight: 8 }} />
+              <Ionicons
+                name="search"
+                size={20}
+                color="#666"
+                style={{ marginRight: 8 }}
+              />
               <TextInput
                 placeholder="Search for a city..."
                 placeholderTextColor="#999"
@@ -442,14 +692,19 @@ export default function Home() {
             {verifyingLocation ? (
               <View style={styles.verificationContainer}>
                 <ActivityIndicator size="large" color="#2874f0" />
-                <Text style={styles.verificationText}>Verifying location...</Text>
+                <Text style={styles.verificationText}>
+                  Verifying location...
+                </Text>
               </View>
             ) : (
               <FlatList
                 data={filteredCities}
                 keyExtractor={(item) => item}
                 renderItem={({ item }) => (
-                  <TouchableOpacity onPress={() => handleSelectLocation(item)} style={styles.cityItem}>
+                  <TouchableOpacity
+                    onPress={() => handleSelectLocation(item)}
+                    style={styles.cityItem}
+                  >
                     <Text style={styles.cityText}>{item}</Text>
                   </TouchableOpacity>
                 )}
@@ -474,10 +729,10 @@ const styles = StyleSheet.create({
     paddingBottom: BOTTOM_SAFE_PADDING,
   },
   header: {
-    backgroundColor: "#2874f0",
+    backgroundColor: "#10316B",
     paddingTop: Platform.OS === "ios" ? 50 : 42,
     paddingHorizontal: 15,
-    paddingBottom: 10,
+    paddingBottom: 8,
     borderBottomLeftRadius: 18,
     borderBottomRightRadius: 18,
     position: "absolute",
@@ -496,16 +751,25 @@ const styles = StyleSheet.create({
   locationContainer: { flex: 15, marginLeft: 12 },
   locationText: { fontSize: 12, color: "#fff" },
   selectDelivery: { fontSize: 13, color: "#fff", fontWeight: "600" },
-  cartBadge: { position: "absolute", right: -6, top: -6, backgroundColor: "red", borderRadius: 10, paddingHorizontal: 6, paddingVertical: 1 },
+  cartBadge: {
+    position: "absolute",
+    right: -6,
+    top: -6,
+    backgroundColor: "red",
+    borderRadius: 10,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+  },
   cartCount: { color: "#fff", fontSize: 11, fontWeight: "700" },
   searchContainer: {
     flexDirection: "row",
     backgroundColor: "#fff",
-  
+
     paddingHorizontal: 12,
     alignItems: "center",
     height: 44,
     marginTop: 8,
+    borderRadius: 8, // Added border radius for search
     shadowColor: "#000",
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.1,
@@ -530,7 +794,7 @@ const styles = StyleSheet.create({
   },
   midPageBanner: {
     marginVertical: 18,
-    marginHorizontal: 15,
+    marginHorizontal: 18,
     borderRadius: 12,
     overflow: "hidden",
     elevation: 4,
@@ -541,60 +805,188 @@ const styles = StyleSheet.create({
   },
   discountPosterImage: {
     width: screenWidth - 30,
-    height: 120, // Adjust height as needed
+    height: 160, // Adjust height as needed
   },
+  // *** PRODUCT CARD STYLES ***
   card: {
     backgroundColor: "#fff",
     borderRadius: 12,
-    padding: 12,
-    width: (screenWidth / 2) - 30,
+    padding: 10,
+    width: screenWidth / 2 - 20,
+    height: 250, // FIXED CARD HEIGHT
     marginVertical: 8,
-    marginHorizontal: 8,
+    marginHorizontal: 5,
     alignItems: "center",
+    justifyContent: "space-between",
     shadowColor: "#000",
     shadowOpacity: 0.12,
     shadowRadius: 6,
     elevation: 3,
   },
-  image: { width: "100%", height: 140, borderRadius: 10, marginBottom: 8 },
-  imagePlaceholder: { width: "100%", height: 140, borderRadius: 10, backgroundColor: "#eee", justifyContent: "center", alignItems: "center", marginBottom: 8 },
-  title: { fontSize: 14, fontWeight: "700", marginBottom: 6, textAlign: "center" },
-  price: { fontSize: 14, color: "green", fontWeight: "700", marginBottom: 8 },
+  image: {
+    width: "100%",
+    height: 120, // FIXED IMAGE HEIGHT
+    borderRadius: 10,
+    marginBottom: 4,
+    resizeMode: "cover",
+  },
+  imagePlaceholder: {
+    width: "100%",
+    height: 120,
+    borderRadius: 10,
+    backgroundColor: "#eee",
+    justifyContent: "center",
+    alignItems: "center",
+    marginBottom: 4,
+  },
+  title: {
+    fontSize: 14,
+    fontWeight: "700",
+    marginBottom: 4,
+    textAlign: "center",
+    flexGrow: 0,
+  },
+  price: { fontSize: 14, color: "green", fontWeight: "700", marginBottom: 4 },
   addBtn: {
-    backgroundColor: "#2c84e2ff",
-    paddingVertical: 10,
-    paddingHorizontal: 14,
+    backgroundColor: "#10316B",
+
     borderRadius: 8,
     alignItems: "center",
-    marginTop: 4,
+    marginTop: 2,
     width: "100%",
   },
-  addBtnText: { color: "#fff", fontWeight: "700", fontSize: 13 },
+  //     addBtn: {
+  //   backgroundColor: "#007AFF",
+  //   paddingVertical: 12,
+  //   borderRadius: 10,
+  //   alignItems: "center",
+  //   justifyContent: "center",
+  //   marginTop: 10,
+  // },
+  addBtnText: { color: "#fff", fontWeight: "600", fontSize: 20 }, // Slightly larger text for buttons
   center: { flex: 1, justifyContent: "center", alignItems: "center" },
-  categoryTitle: { fontSize: 18, fontWeight: "bold", marginBottom: 10 },
+  categoryTitle: {
+    fontSize: 18,
+    fontWeight: "bold",
+    marginBottom: 10,
+    marginLeft: 10,
+  },
   fullListContainer: {
     flexDirection: "row",
     flexWrap: "wrap",
-    justifyContent: "space-between",
+    justifyContent: "flex-start",
+    paddingHorizontal: 5,
   },
-  modalContainer: { flex: 1, backgroundColor: "rgba(0,0,0,0.6)", justifyContent: "center", alignItems: "center" },
+  modalContainer: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.6)",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  // *** PRODUCT MODAL STYLES (Fixed for stability) ***
   modalContent: {
     backgroundColor: "#fff",
     borderRadius: 16,
-    padding: 20,
+    padding: 15,
     width: "90%",
-    maxHeight: "85%",
+    maxHeight: screenHeight * 0.85,
+    minHeight: screenHeight * 0.65,
     shadowColor: "#000",
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.3,
     shadowRadius: 8,
     elevation: 12,
   },
-  closeBtn: { position: "absolute", top: 8, right: 8, zIndex: 10 },
-  modalImage: { width: "100%", height: 260, borderRadius: 10, marginBottom: 12 },
-  modalTitle: { fontSize: 22, fontWeight: "bold", marginBottom: 8, textAlign: "center" },
-  modalPrice: { fontSize: 16, color: "green", fontWeight: "700", marginBottom: 8, textAlign: "center" },
-  modalDesc: { fontSize: 16, color: "#555", textAlign: "center", lineHeight: 22 },
+  modalDetailsWrapper: {
+    flex: 1, // Main container to manage flexible content and fixed footer
+  },
+  scrollableContent: {
+    flex: 1, // Allows content area to scroll if description is long
+    paddingBottom: 10, // Small bottom padding inside the scrollable view
+  },
+  fixedBottomContainer: {
+    // This is the fixed area at the bottom for the variant selector and button
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: "#eee",
+    alignItems: "center",
+  },
+  closeBtn: { position: "absolute", top: 10, right: 10, zIndex: 10 },
+  modalImage: {
+    width: "90%",
+    height: 200,
+    borderRadius: 10,
+    marginBottom: 10,
+  },
+  modalTitle: {
+    fontSize: 24,
+    fontWeight: "bold",
+    marginBottom: 5,
+    textAlign: "center",
+    color: "#333",
+    width: "100%",
+    paddingHorizontal: 10,
+  },
+  modalPrice: {
+    fontSize: 20,
+    color: "#10316B",
+    fontWeight: "700",
+    marginBottom: 10,
+    textAlign: "center",
+  },
+  modalDescriptionInner: {
+    width: "95%",
+    marginBottom: 10,
+    paddingHorizontal: 5,
+    // Removed max height and inner scroll view from the previous attempt
+    // as the outer scroll view (scrollableContent) handles it better.
+  },
+  modalDesc: {
+    fontSize: 14,
+    color: "#555",
+    textAlign: "center",
+    lineHeight: 18,
+  },
+  // Variant Selection Styles
+  variantSelectionContainer: {
+    marginVertical: 5,
+    width: "95%",
+  },
+  variantSelectionTitle: {
+    fontWeight: "600",
+    marginBottom: 8,
+    fontSize: 15,
+    color: "#333",
+  },
+  variantButton: {
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderWidth: 1,
+    borderColor: "#ccc",
+    borderRadius: 8,
+    marginEnd: 8,
+    backgroundColor: "#f9f9f9",
+  },
+  variantButtonSelected: {
+    borderColor: "#10316B",
+    borderWidth: 2,
+    backgroundColor: "#e6f0ff",
+  },
+  modalAddBtn: {
+    backgroundColor: "#10316B",
+    paddingVertical: 14,
+    paddingHorizontal: 20,
+    borderRadius: 10,
+    alignItems: "center",
+    width: "95%",
+    marginTop: 15,
+    shadowColor: "#10316B",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 5,
+    elevation: 5,
+  },
+  // Location Modal Styles (Kept the same)
   locationModalContent: {
     backgroundColor: "#fff",
     borderRadius: 16,
@@ -640,4 +1032,3 @@ const styles = StyleSheet.create({
     color: "#555",
   },
 });
-

@@ -20,45 +20,46 @@
 // types.ts
 
 
+// Frontend/types.ts
+
+export interface Variant {
+  _id?: string;
+  size: string;
+  price: number;
+  stock?: number;
+}
+
 export interface Product {
-  _id: string;              // add this
+  // IDs
+  _id?: string;          // backend ID
+  id?: string;           // frontend/cart ID
+
+  // Basic info
   title: string;
   slug?: string;
   description?: string;
-  image?: string;           // keep for backward compatibility
-  images?: { url: string }[] | string[]; // add this
-  price: number;
   category?: string;
   brand?: string;
+  price: number;
+  rating?: number;
+  active?: boolean;
+
+  // Images
+  image?: string;                       // for backward compatibility
+  images?: string[] | { url: string }[]; 
+
+  // Stock info
   stock?: number;
   lowStockThreshold?: number;
-  active?: boolean;
-  rating?: number;
+
+  // Variants
+  variants?: Variant[];
+  selectedVariant?: Variant;
+
+  // Timestamps
   createdAt?: string;
   updatedAt?: string;
-}
 
-export interface Product {
-  id: string;          // add this
-  title: string;
-  price: number;
-  description?: string;
-  category?: string;
-  images?: string[] | { url: string }[];
-}
-// Frontend/types.ts
-export interface User {
-  name: string;
-  email: string;
-  avatar?: string;
-  phone?: string;
-  address?: string;
-}
-
-export interface Product {
-  id: string;
-  name: string;
-  price: number;
-  image?: string;
-  quantity?: number;
+  // Cart info
+  quantity?: number;    // for cart usage
 }

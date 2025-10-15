@@ -17,18 +17,33 @@ import {
 } from "react-native";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import { useUser } from "../../context/UserContext";
 import { useCart } from "../../context/CartContext";
-import { Product } from "../../types";
+import { useUser } from "../../context/UserContext";
+import { WebView } from "react-native-webview";
+  
+const BASE_URL = "https://api.thepetroshop.com";
+const ORDER_API_URL = `${BASE_URL}/api/orders`;
+const RAZORPAY_CREATE_URL = `${BASE_URL}/api/payments/create`;
 
 export default function Cart() {
-  const { user, loading } = useUser(); // ✅ now supports loading
+  // Tracks loading for each item by its ID
+  const [loadingItems, setLoadingItems] = useState<{ [key: string]: boolean }>(
+    {}
+  );
+
   const router = useRouter();
-  const { cart, removeFromCart, updateQuantity, totalPrice, clearCart } = useCart();
+  const { cart, removeFromCart, updateQuantity, totalPrice, clearCart } =
+    useCart();
+  const { user } = useUser();
+  const token = user?.token || null;
 
   const [checkoutVisible, setCheckoutVisible] = useState(false);
-  const [name, setName] = useState("");
-  const [phone, setPhone] = useState("");
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [razorpayUrl, setRazorpayUrl] = useState<string | null>(null);
+
+  const [name, setName] = useState(user?.name || "");
+  const [phone, setPhone] = useState(user?.phone || "");
+  const [email, setEmail] = useState(user?.email || "");
   const [addressLine1, setAddressLine1] = useState("");
   const [addressLine2, setAddressLine2] = useState("");
   const [city, setCity] = useState("");
@@ -36,16 +51,8 @@ export default function Cart() {
   const [pincode, setPincode] = useState("");
   const [landmark, setLandmark] = useState("");
   const [instructions, setInstructions] = useState("");
-  const [paymentMode, setPaymentMode] = useState<"COD" | "ONLINE">("COD");
 
-  const handleRemove = (index: number) => {
-    removeFromCart(index);
-    Alert.alert("Removed", "Item removed from cart!");
-  };
-
-  const handleQuantityChange = (index: number, delta: number) => {
-    updateQuantity(index, delta);
-  };
+  // In your Cart component:
 
   const calculateDeliveryCharges = (amount: number) => {
     if (amount >= 50000) return amount * 0.02;
@@ -53,145 +60,299 @@ export default function Cart() {
     if (amount >= 1000) return amount * 0.06;
     return amount * 0.08;
   };
+  const deliveryCharges = Math.round(calculateDeliveryCharges(totalPrice ?? 0));
+  const totalAmountWithDelivery =
+    Number(totalPrice ?? 0) + Number(deliveryCharges);
 
-  const deliveryCharges = calculateDeliveryCharges(totalPrice);
-  const totalAmountWithDelivery = totalPrice + deliveryCharges;
+  const submitOrder = async (orderId: string) => {
+    Alert.alert("Success", "Payment confirmed and order placed!");
+    clearCart();
+    setCheckoutVisible(false);
+    setRazorpayUrl(null);
+    router.push({
+      pathname: "/order-success",
+      params: { orderId, amount: totalAmountWithDelivery, payment: "ONLINE" },
+    });
+  };
 
-  const validateAndSubmit = async () => {
-    if (loading) return Alert.alert("Please wait", "User data is loading...");
-
-    if (!user || !user._id) {
-      return Alert.alert("Login Required", "Please login before placing an order.");
-    }
-
-    if (!name.trim()) return Alert.alert("Valid   ation", "Please enter a name.");
-    if (!phone.trim() || phone.trim().length < 10)
-      return Alert.alert("Validation", "Please enter a valid 10-digit phone number.");
-    if (!addressLine1.trim()) return Alert.alert("Validation", "Please enter address line 1.");
-    if (!city.trim()) return Alert.alert("Validation", "Please enter city.");
-    if (!pincode.trim() || pincode.trim().length < 5)
-      return Alert.alert("Validation", "Please enter a valid pincode.");
-    if (cart.length === 0) return Alert.alert("Cart empty", "Add products before placing an order.");
-
-    const order = {
-      userId: user._id,
-      customer: { name, phone },
-      address: { addressLine1, addressLine2, landmark, city, state, pincode },
-      instructions,
-      paymentMode,
-      items: cart.map((item: Product) => ({
-        productId: item._id,
-        title: item.title,
-        price: item.price,
-        quantity: item.quantity || 1,
-      })),
-      amount: totalAmountWithDelivery,
-      deliveryCharges,
-      createdAt: new Date().toISOString(),
-    };
+  const processOnlinePayment = async () => {
+    if (!token) return Alert.alert("Error", "User not logged in");
+    setIsProcessing(true);
 
     try {
-      const response = await fetch("http://192.168.1.17:5000/api/orders/", {
+      const itemsPayload = cart
+        .filter((item) => item._id || item.id)
+        .map((item) => {
+          const price = Number(item.variant?.price ?? item.price ?? 0);
+          const quantity = Number(item.quantity ?? 0);
+          const subtotal = price * quantity;
+          return {
+            product: item._id || item.id,
+            variantId: item.variant?._id || null,
+            title: item.title,
+            price,
+            quantity,
+            subtotal,
+          };
+        });
+
+      console.log("Order payload items:", itemsPayload);
+
+      const orderPayload = {
+        customer: { name, phone, email },
+        address: {
+          recipientName: name,
+          recipientPhone: phone,
+          line1: addressLine1,
+          line2: addressLine2,
+          city,
+          state,
+          postalCode: pincode,
+          country: "India",
+        },
+        shipping: deliveryCharges,
+        total: Number(totalAmountWithDelivery) || 0,
+        paymentMode: "ONLINE",
+        items: itemsPayload,
+        notes: { landmark, instructions },
+      };
+
+      console.log("Sending order payload:", orderPayload);
+
+      const orderRes = await fetch(ORDER_API_URL, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(order),
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(orderPayload),
       });
 
-      const data = await response.json();
-
-      if (response.ok) {
-        Alert.alert("Success", "Order placed successfully!");
-        if (typeof clearCart === "function") clearCart();
-        setCheckoutVisible(false);
-        router.push({
-          pathname: "/order-success",
-          params: { name, amount: totalAmountWithDelivery, payment: paymentMode },
-        });
-      } else {
-        Alert.alert("Error", data.message || "Something went wrong");
+      let orderData;
+      try {
+        orderData = await orderRes.json();
+      } catch (e) {
+        console.error("Invalid JSON response from order API", e);
+        throw new Error("Server returned invalid response.");
       }
-    } catch (err) {
-      console.error("Order submission error:", err);
-      Alert.alert("Error", "Failed to place order. Please try again.");
+
+      console.log("Order API response:", orderData);
+
+      if (!orderRes.ok || !orderData?.data) {
+        throw new Error(orderData?.message || "Order creation failed");
+      }
+
+      const order = orderData.data;
+
+      const rzpRes = await fetch(RAZORPAY_CREATE_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ orderId: order._id }),
+      });
+
+      let rzpData;
+      try {
+        rzpData = await rzpRes.json();
+      } catch (e) {
+        console.error("Invalid JSON response from Razorpay API", e);
+        throw new Error("Failed to initialize payment.");
+      }
+
+      console.log("Razorpay API response:", rzpData);
+
+      if (!rzpData.success || !rzpData.rzpOrderId) {
+        throw new Error("Failed to create Razorpay order");
+      }
+
+      const checkoutUrl = `https://api.razorpay.com/v1/checkout/embedded?key_id=${
+        rzpData.key
+      }&order_id=${rzpData.rzpOrderId}&amount=${rzpData.amount}&currency=${
+        rzpData.currency
+      }&name=PetroShop&description=Order Payment&prefill[name]=${encodeURIComponent(
+        name
+      )}&prefill[email]=${encodeURIComponent(
+        email
+      )}&prefill[contact]=${encodeURIComponent(phone)}`;
+
+      setRazorpayUrl(checkoutUrl);
+    } catch (err: any) {
+      console.error("processOnlinePayment Error:", err);
+      Alert.alert("Error", err.message || "Payment initialization failed.");
+    } finally {
+      setIsProcessing(false);
     }
   };
 
-  if (loading) {
-    return (
-      <View style={[styles.container, { justifyContent: "center", alignItems: "center" }]}>
-        <ActivityIndicator size="large" color="#2874f0" />
-      </View>
-    );
-  }
+  const validateAndSubmit = () => {
+    if (!name.trim())
+      return Alert.alert("Validation", "Please enter your name.");
+    if (!phone.trim() || phone.trim().length < 10)
+      return Alert.alert("Validation", "Enter valid phone number.");
+    if (!addressLine1.trim())
+      return Alert.alert("Validation", "Enter address line 1.");
+    if (!city.trim()) return Alert.alert("Validation", "Enter city.");
+    if (!pincode.trim() || pincode.trim().length < 5)
+      return Alert.alert("Validation", "Enter valid pincode.");
+    if (cart.length === 0)
+      return Alert.alert("Cart empty", "Add products before checkout.");
+
+    processOnlinePayment();
+  };
 
   return (
     <View style={styles.container}>
-      {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()}>
           <Ionicons name="arrow-back" size={28} color="#fff" />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>My Cart</Text>
+        <Text style={styles.headerTitle}>My Cart ({cart.length})</Text>
         <View style={{ width: 28 }} />
       </View>
 
-      {/* Cart list */}
       {cart.length === 0 ? (
         <View style={styles.emptyContainer}>
-          <Text style={styles.emptyText}>Your cart is empty!</Text>
+          <Text style={styles.emptyText}>Your cart is empty! 🛒</Text>
         </View>
       ) : (
         <>
           <FlatList
             data={cart}
-            keyExtractor={(item, index) => item._id ?? index.toString()}
+            keyExtractor={(item, index) =>
+              `${item._id || index}-${item.variant?._id || "default"}`
+            }
             contentContainerStyle={{ paddingBottom: 220 }}
-            renderItem={({ item, index }) => (
-              <View style={styles.itemCard}>
-                <Image
-                  source={{
-                    uri:
-                      Array.isArray(item.images) && item.images.length > 0
-                        ? typeof item.images[0] === "string"
-                          ? item.images[0]
-                          : item.images[0]?.url ?? ""
-                        : "",
-                  }}
-                  style={styles.itemImage}
-                  resizeMode="cover"
-                />
-                <View style={styles.itemDetails}>
-                  <Text style={styles.itemTitle} numberOfLines={2}>
-                    {item.title}
-                  </Text>
-                  <Text style={styles.itemPrice}>₹{item.price?.toLocaleString("en-IN")}</Text>
-                  <View style={styles.quantityContainer}>
-                    <TouchableOpacity style={styles.qtyBtn} onPress={() => handleQuantityChange(index, -1)}>
-                      <Text style={styles.qtyText}>-</Text>
-                    </TouchableOpacity>
-                    <Text style={styles.qtyValue}>{item.quantity || 1}</Text>
-                    <TouchableOpacity style={styles.qtyBtn} onPress={() => handleQuantityChange(index, 1)}>
-                      <Text style={styles.qtyText}>+</Text>
+            renderItem={({ item, index }) => {
+              const price = Number(item.variant?.price ?? item.price ?? 0);
+              const subtotal = price * Number(item.quantity ?? 0);
+              const itemId = item._id || index.toString();
+              const loading = loadingItems[itemId] || false;
+
+              // Use a function outside of renderItem for async update
+              const handleUpdate = async (delta: number) => {
+                const productId = String(item._id || item.id);
+                const variantId = item.variant?._id; // undefined if no variant
+
+                setLoadingItems((prev) => ({ ...prev, [itemId]: true }));
+                try {
+                  await updateQuantity(productId, delta, variantId);
+                } catch (err: unknown) {
+                  console.error("❌ Failed to update quantity:", err);
+                  const message =
+                    err instanceof Error
+                      ? err.message
+                      : String(err) || "Failed to update quantity.";
+                  Alert.alert("Error", message);
+                } finally {
+                  setLoadingItems((prev) => ({ ...prev, [itemId]: false }));
+                }
+              };
+
+              return (
+                <View style={styles.itemCard}>
+                  <Image
+                    source={{
+                      uri:
+                        Array.isArray(item.images) && item.images.length > 0
+                          ? typeof item.images[0] === "string"
+                            ? item.images[0]
+                            : item.images[0]?.url
+                          : "https://via.placeholder.com/100",
+                    }}
+                    style={styles.itemImage}
+                    resizeMode="cover"
+                  />
+                  <View style={styles.itemDetails}>
+                    <View>
+                      <Text style={styles.itemTitle} numberOfLines={2}>
+                        {item.title}
+                      </Text>
+                      {item.variant && (
+                        <Text
+                          style={{ fontSize: 14, color: "#555", marginTop: 2 }}
+                        >
+                          {item.variant?.size}
+                        </Text>
+                      )}
+                    </View>
+
+                    <Text style={styles.itemPrice}>
+                      ₹{subtotal.toLocaleString("en-IN")}
+                    </Text>
+
+                    <View style={styles.quantityContainer}>
+                      <TouchableOpacity
+                        style={[
+                          styles.qtyBtn,
+                          (item.quantity <= 1 || loading) && { opacity: 0.5 },
+                        ]}
+                        onPress={() => handleUpdate(-1)}
+                        disabled={item.quantity <= 1 || loading}
+                      >
+                        <Text style={styles.qtyText}>-</Text>
+                      </TouchableOpacity>
+
+                      {loading ? (
+                        <ActivityIndicator
+                          size="small"
+                          color="#000"
+                          style={{ marginHorizontal: 8 }}
+                        />
+                      ) : (
+                        <Text style={styles.qtyValue}>{item.quantity}</Text>
+                      )}
+
+                      <TouchableOpacity
+                        style={[styles.qtyBtn, loading && { opacity: 0.5 }]}
+                        onPress={() => handleUpdate(1)}
+                        disabled={loading}
+                      >
+                        <Text style={styles.qtyText}>+</Text>
+                      </TouchableOpacity>
+                    </View>
+
+                    <TouchableOpacity
+                      style={styles.removeBtn}
+                      onPress={() => removeFromCart(index)}
+                      disabled={loading}
+                    >
+                      <Text style={styles.removeText}>Remove</Text>
                     </TouchableOpacity>
                   </View>
-                  <TouchableOpacity style={styles.removeBtn} onPress={() => handleRemove(index)}>
-                    <Text style={styles.removeText}>Remove</Text>
-                  </TouchableOpacity>
                 </View>
-              </View>
-            )}
+              );
+            }}
           />
 
-          {/* Footer */}
           <View style={styles.footer}>
-            <View>
-              <Text style={styles.totalText}>Subtotal: ₹{totalPrice.toLocaleString("en-IN")}</Text>
-              <Text style={styles.totalText}>Delivery: ₹{deliveryCharges.toLocaleString("en-IN")}</Text>
-              <Text style={[styles.totalText, { fontWeight: "bold" }]}>
-                Total: ₹{totalAmountWithDelivery.toLocaleString("en-IN")}
-              </Text>
+            <View style={styles.priceBox}>
+              <View style={styles.priceRow}>
+                <Text style={styles.priceLabel}>Subtotal</Text>
+                <Text style={styles.subtotalValue}>
+                  ₹{Number(totalPrice).toLocaleString("en-IN")}
+                </Text>
+              </View>
+              <View style={styles.priceRow}>
+                <Text style={styles.priceLabel}>Delivery</Text>
+                <Text style={styles.deliveryValue}>
+                  ₹{Number(deliveryCharges).toLocaleString("en-IN")}
+                </Text>
+              </View>
+              <View style={styles.separator} />
+              <View style={styles.priceRow}>
+                <Text style={styles.totalLabel}>Total</Text>
+                <Text style={styles.totalValue}>
+                  ₹{Number(totalAmountWithDelivery).toLocaleString("en-IN")}
+                </Text>
+              </View>
             </View>
-            <TouchableOpacity style={styles.checkoutBtn} onPress={() => setCheckoutVisible(true)}>
+            <TouchableOpacity
+              style={styles.checkoutBtn}
+              onPress={() => setCheckoutVisible(true)}
+              disabled={isProcessing}
+            >
               <Text style={styles.checkoutText}>Checkout</Text>
             </TouchableOpacity>
           </View>
@@ -200,239 +361,470 @@ export default function Cart() {
 
       {/* Checkout Modal */}
       <Modal animationType="slide" visible={checkoutVisible} transparent={true}>
-        <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.modalWrapper}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          style={styles.modalWrapper}
+        >
           <View style={styles.modalContainer}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Shipping & Payment</Text>
-              <Pressable onPress={() => setCheckoutVisible(false)}>
+              <Pressable
+                onPress={() => setCheckoutVisible(false)}
+                disabled={isProcessing}
+              >
                 <Ionicons name="close" size={24} color="#333" />
               </Pressable>
             </View>
 
-            <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
-              {/* Form fields */}
-              <Text style={styles.label}>Full name</Text>
-              <TextInput style={styles.input} placeholder="John Doe" value={name} onChangeText={setName} />
-
-              <Text style={styles.label}>Phone number</Text>
+            <ScrollView
+              contentContainerStyle={styles.form}
+              keyboardShouldPersistTaps="handled"
+            >
+              {/* Contact & Address Inputs */}
+              <Text style={styles.sectionHeader}>Contact Information</Text>
               <TextInput
                 style={styles.input}
-                placeholder="9876543210"
+                placeholder="Full Name"
+                value={name}
+                onChangeText={setName}
+              />
+              <TextInput
+                style={styles.input}
+                placeholder="Phone"
                 keyboardType="phone-pad"
                 value={phone}
-                onChangeText={t => setPhone(t.replace(/[^0-9]/g, ""))}
+                onChangeText={(t) => setPhone(t.replace(/[^0-9]/g, ""))}
                 maxLength={10}
               />
+              <TextInput
+                style={styles.input}
+                placeholder="Email"
+                keyboardType="email-address"
+                value={email}
+                onChangeText={setEmail}
+              />
 
-              <Text style={styles.label}>Address line 1</Text>
-              <TextInput style={styles.input} placeholder="House / Building / Flat" value={addressLine1} onChangeText={setAddressLine1} />
-
-              <Text style={styles.label}>Address line 2</Text>
-              <TextInput style={styles.input} placeholder="Street / Area" value={addressLine2} onChangeText={setAddressLine2} />
-
+              <Text style={styles.sectionHeader}>Shipping Address</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Address line 1"
+                value={addressLine1}
+                onChangeText={setAddressLine1}
+              />
+              <TextInput
+                style={styles.input}
+                placeholder="Address line 2 (optional)"
+                value={addressLine2}
+                onChangeText={setAddressLine2}
+              />
               <View style={styles.row}>
-                <View style={{ flex: 1, marginRight: 8 }}>
-                  <Text style={styles.label}>City</Text>
-                  <TextInput style={styles.input} placeholder="City" value={city} onChangeText={setCity} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.label}>State</Text>
-                  <TextInput style={styles.input} placeholder="State" value={state} onChangeText={setState} />
-                </View>
+                <TextInput
+                  style={[styles.input, { flex: 1, marginRight: 8 }]}
+                  placeholder="City"
+                  value={city}
+                  onChangeText={setCity}
+                />
+                <TextInput
+                  style={[styles.input, { flex: 1 }]}
+                  placeholder="State"
+                  value={state}
+                  onChangeText={setState}
+                />
               </View>
-
               <View style={styles.row}>
-                <View style={{ flex: 1, marginRight: 8 }}>
-                  <Text style={styles.label}>Pincode</Text>
-                  <TextInput
-                    style={styles.input}
-                    placeholder="Pin code"
-                    keyboardType="number-pad"
-                    value={pincode}
-                    onChangeText={t => setPincode(t.replace(/[^0-9]/g, ""))}
-                    maxLength={6}
-                  />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.label}>Landmark (optional)</Text>
-                  <TextInput style={styles.input} placeholder="Near..." value={landmark} onChangeText={setLandmark} />
-                </View>
+                <TextInput
+                  style={[styles.input, { flex: 1, marginRight: 8 }]}
+                  placeholder="Pincode"
+                  keyboardType="number-pad"
+                  value={pincode}
+                  onChangeText={(t) => setPincode(t.replace(/[^0-9]/g, ""))}
+                  maxLength={6}
+                />
+                <TextInput
+                  style={[styles.input, { flex: 1 }]}
+                  placeholder="Landmark (optional)"
+                  value={landmark}
+                  onChangeText={setLandmark}
+                />
               </View>
-
-              <Text style={styles.label}>Delivery instructions (optional)</Text>
               <TextInput
                 style={[styles.input, { height: 80 }]}
-                placeholder="Any notes for delivery"
+                placeholder="Delivery Instructions"
                 value={instructions}
                 onChangeText={setInstructions}
                 multiline
               />
 
-              <Text style={[styles.label, { marginTop: 8 }]}>Payment method</Text>
-              <View style={styles.paymentRow}>
-                <TouchableOpacity
-                  style={[styles.paymentOption, paymentMode === "COD" ? styles.paymentSelected : undefined]}
-                  onPress={() => setPaymentMode("COD")}
-                >
-                  <Text style={paymentMode === "COD" ? styles.paymentSelectedText : styles.paymentText}>Cash on Delivery</Text>
-                </TouchableOpacity>
+              <Text style={styles.sectionHeader}>Payment Method: Razorpay</Text>
+              <Text style={styles.finalTotal}>
+                Total Payable: ₹
+                {Number(totalAmountWithDelivery).toLocaleString("en-IN")}
+              </Text>
 
-                <TouchableOpacity
-                  style={[styles.paymentOption, paymentMode === "ONLINE" ? styles.paymentSelected : undefined]}
-                  onPress={() => setPaymentMode("ONLINE")}
-                >
-                  <Text style={paymentMode === "ONLINE" ? styles.paymentSelectedText : styles.paymentText}>Online Payment</Text>
-                </TouchableOpacity>
-              </View>
-
-              {/* Order summary */}
-              <View style={styles.orderSummary}>
-                <Text style={styles.summaryText}>Items: {cart.length}</Text>
-                <Text style={styles.summaryText}>Amount: ₹{totalPrice.toLocaleString("en-IN")}</Text>
-                <Text style={styles.summaryText}>Delivery: ₹{deliveryCharges.toLocaleString("en-IN")}</Text>
-                <Text style={styles.summaryText}>Total: ₹{totalAmountWithDelivery.toLocaleString("en-IN")}</Text>
-              </View>
-
-              <TouchableOpacity style={styles.confirmBtn} onPress={validateAndSubmit}>
-                <Text style={styles.confirmText}>Place Order • ₹{totalAmountWithDelivery.toLocaleString("en-IN")}</Text>
+              <TouchableOpacity
+                style={styles.confirmBtn}
+                onPress={validateAndSubmit}
+                disabled={isProcessing}
+              >
+                {isProcessing ? (
+                  <ActivityIndicator color="#fff" size="small" />
+                ) : (
+                  <Text style={styles.confirmText}>
+                    Pay Now • ₹
+                    {Number(totalAmountWithDelivery).toLocaleString("en-IN")}
+                  </Text>
+                )}
               </TouchableOpacity>
-
               <View style={{ height: 40 }} />
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
       </Modal>
+
+      {razorpayUrl && (
+        <Modal visible={true} animationType="slide">
+          <View style={{ flex: 1 }}>
+            <Pressable
+              style={{ padding: 10, backgroundColor: "#eee" }}
+              onPress={() => {
+                setRazorpayUrl(null);
+                setCheckoutVisible(false);
+                Alert.alert("Payment cancelled", "You cancelled the payment.");
+              }}
+            >
+              <Text style={{ textAlign: "center" }}>Cancel Payment</Text>
+            </Pressable>
+
+            <WebView
+              source={{ uri: razorpayUrl }}
+              style={{ flex: 1 }}
+              javaScriptEnabled
+              injectedJavaScript={`
+          window.addEventListener('message', function(e) {
+            window.ReactNativeWebView.postMessage(JSON.stringify(e.data));
+          });
+          true;
+        `}
+              onNavigationStateChange={(navState) => {
+                console.log("LOG WebView navigation URL:", navState.url);
+              }}
+              onMessage={async (event) => {
+                console.log(
+                  "LOG WebView message event:",
+                  event.nativeEvent.data
+                );
+
+                try {
+                  const data = JSON.parse(event.nativeEvent.data);
+
+                  // Razorpay emits payment_id, order_id, and signature
+                  if (
+                    data.razorpay_payment_id &&
+                    data.razorpay_order_id &&
+                    data.razorpay_signature
+                  ) {
+                    console.log(
+                      "Payment captured, verifying with backend...",
+                      data
+                    );
+
+                    // Call backend to verify payment
+                    const res = await fetch(`${BASE_URL}/api/payments/verify`, {
+                      method: "POST",
+                      headers: {
+                        "Content-Type": "application/json",
+                        Authorization: `Bearer ${token}`,
+                      },
+                      body: JSON.stringify({
+                        razorpay_order_id: data.razorpay_order_id,
+                        razorpay_payment_id: data.razorpay_payment_id,
+                        razorpay_signature: data.razorpay_signature,
+                        orderId: data.notes?.orderId || "",
+                      }),
+                    });
+
+                    const verifyData = await res.json();
+                    console.log("Backend verify response:", verifyData);
+
+                    if (verifyData.success) {
+                      Alert.alert(
+                        "Payment Success",
+                        "Your payment was successful!"
+                      );
+                      submitOrder(data.notes?.orderId || "");
+                      setRazorpayUrl(null);
+                    } else {
+                      Alert.alert(
+                        "Payment verification failed",
+                        verifyData.message || "Try again."
+                      );
+                    }
+                  }
+                } catch (err) {
+                  console.error("Error in WebView onMessage:", err);
+                }
+              }}
+            />
+          </View>
+        </Modal>
+      )}
     </View>
   );
 }
 
+// Add your styles below
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#f0f2f5" },
-  header: {
-    backgroundColor: "#2874f0",
-    paddingTop: 50,
-    paddingHorizontal: 15,
-    paddingBottom: 15,
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
+  // --- Global Container and Header ---
+  container: { 
+    flex: 1, 
+    backgroundColor: "#F8F9FA" 
   },
-  headerTitle: { color: "#fff", fontSize: 20, fontWeight: "bold" },
-  emptyContainer: { flex: 1, justifyContent: "center", alignItems: "center" },
-  emptyText: { fontSize: 18, color: "#555" },
-  itemCard: {
+  header: {
     flexDirection: "row",
-    backgroundColor: "#fff",
-    borderRadius: 12,
-    marginHorizontal: 12,
-    marginVertical: 8,
-    padding: 10,
     alignItems: "center",
+    justifyContent: "space-between",
+    paddingVertical: 18,
+    paddingHorizontal: 16,
+    backgroundColor: "#10316B", 
     shadowColor: "#000",
     shadowOpacity: 0.1,
+    shadowOffset: { width: 0, height: 2 },
     shadowRadius: 4,
     elevation: 3,
   },
-  itemImage: { width: 100, height: 100, borderRadius: 10 },
-  itemDetails: { flex: 1, marginLeft: 12 },
-  itemTitle: { fontSize: 16, fontWeight: "700", marginBottom: 6 },
-  itemPrice: { fontSize: 14, color: "green", fontWeight: "700", marginBottom: 6 },
-  quantityContainer: { flexDirection: "row", alignItems: "center", marginBottom: 6 },
+  headerTitle: { 
+    color: "#fff", 
+    fontSize: 20, 
+    fontWeight: "700" 
+  },
+  emptyContainer: { 
+    flex: 1, 
+    justifyContent: "center", 
+    alignItems: "center",
+    padding: 20,
+  },
+  emptyText: { 
+    fontSize: 18, 
+    color: "#6C757D", 
+    fontWeight: '500' 
+  },
+
+  // --- Cart Item Card ---
+  itemCard: {
+    flexDirection: "row",
+    backgroundColor: "#FFFFFF",
+    marginHorizontal: 16,
+    marginVertical: 8,
+    borderRadius: 12,
+    padding: 12,
+    shadowColor: "#000",
+    shadowOpacity: 0.05,
+    shadowOffset: { width: 0, height: 3 },
+    shadowRadius: 6,
+    elevation: 3,
+  },
+  itemImage: { 
+    width: 90, 
+    height: 90, 
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#E9ECEF',
+  },
+  itemDetails: { 
+    flex: 1, 
+    paddingLeft: 12, 
+    justifyContent: "space-between" 
+  },
+  itemTitle: { 
+    fontSize: 15, 
+    fontWeight: "600",
+    color: "#212529",
+  },
+  itemPrice: { 
+    fontSize: 17, 
+    fontWeight: "700", 
+    color: "#007AFF", 
+    marginTop: 4,
+  },
+  quantityContainer: { 
+    flexDirection: "row", 
+    alignItems: "center",
+    backgroundColor: '#F1F3F5',
+    borderRadius: 6,
+  },
   qtyBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: "#2874f0",
+    width: 32,
+    height: 32,
     justifyContent: "center",
     alignItems: "center",
+    backgroundColor: "transparent",
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#DDE2E7',
   },
-  qtyText: { color: "#fff", fontWeight: "700", fontSize: 18 },
-  qtyValue: { marginHorizontal: 10, fontSize: 16 },
-  removeBtn: { marginTop: 4 },
-  removeText: { color: "red", fontSize: 14, fontWeight: "600" },
+  qtyText: { 
+    fontSize: 20, 
+    fontWeight: '500', 
+    color: "#10316B" 
+  },
+  qtyValue: { 
+    marginHorizontal: 12, 
+    fontSize: 16, 
+    fontWeight: '600',
+    color: "#212529"
+  },
+  removeBtn: { 
+    marginTop: 8,
+    alignSelf: 'flex-start',
+  },
+  removeText: { 
+    color: "#DC3545",
+    fontSize: 14,
+    fontWeight: '600',
+    textDecorationLine: 'underline',
+  },
+
+  // --- Footer and Price Summary ---
   footer: {
     position: "absolute",
     bottom: 0,
-    left: 0,
-    right: 0,
-    backgroundColor: "#fff",
-    padding: 16,
+    width: "100%",
+    backgroundColor: "#FFFFFF",
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    paddingBottom: 30,
     borderTopWidth: 1,
-    borderTopColor: "#ddd",
+    borderColor: "#E9ECEF",
+    shadowColor: "#000",
+    shadowOpacity: 0.15,
+    shadowOffset: { width: 0, height: -5 },
+    shadowRadius: 10,
+    elevation: 10,
+  },
+  priceBox: {
+    marginBottom: 10,
+    paddingHorizontal: 4,
+  },
+  priceRow: {
     flexDirection: "row",
     justifyContent: "space-between",
-    alignItems: "center",
+    marginBottom: 6,
   },
-  totalText: { fontSize: 16 },
+  priceLabel: { 
+    fontSize: 15, 
+    color: "#6C757D" 
+  },
+  subtotalValue: { 
+    fontSize: 15, 
+    color: "#6C757D" 
+  },
+  deliveryValue: { 
+    fontSize: 15, 
+    color: "#28A745",
+    fontWeight: '500',
+  },
+  separator: { 
+    height: 1, 
+    backgroundColor: "#E9ECEF", 
+    marginVertical: 8 
+  },
+  totalLabel: { 
+    fontWeight: "700", 
+    fontSize: 18,
+    color: "#10316B"
+  },
+  totalValue: { 
+    fontWeight: "700", 
+    fontSize: 18,
+    color: "#10316B"
+  },
   checkoutBtn: {
-    backgroundColor: "#2874f0",
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-    borderRadius: 8,
+    marginTop: 10,
+    backgroundColor: "#007AFF",
+    padding: 14,
+    borderRadius: 10,
+    alignItems: "center",
+    shadowColor: "#007AFF",
+    shadowOpacity: 0.4,
+    shadowOffset: { width: 0, height: 4 },
+    shadowRadius: 8,
   },
-  checkoutText: { color: "#fff", fontWeight: "700", fontSize: 16 },
-  modalWrapper: { flex: 1, justifyContent: "flex-end" },
+  checkoutText: { 
+    color: "#fff", 
+    fontWeight: "700", 
+    fontSize: 18 
+  },
+
+  // --- Checkout Modal ---
+  modalWrapper: {
+    flex: 1,
+    justifyContent: "flex-end",
+    backgroundColor: "rgba(0,0,0,0.6)",
+  },
   modalContainer: {
-    height: "85%",
+    flex: 0.9,
     backgroundColor: "#fff",
-    borderTopLeftRadius: 16,
-    borderTopRightRadius: 16,
-    paddingBottom: 16,
+    borderTopLeftRadius: 20, 
+    borderTopRightRadius: 20,
     overflow: "hidden",
   },
   modalHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
-    alignItems: "center",
-    padding: 16,
+    alignItems: 'center',
+    padding: 18,
+    backgroundColor: '#F8F9FA',
     borderBottomWidth: 1,
-    borderBottomColor: "#eee",
+    borderColor: "#E9ECEF",
   },
-  modalTitle: { fontSize: 18, fontWeight: "700" },
-  form: { padding: 16, paddingBottom: 40 },
-  label: { fontSize: 13, color: "#333", marginBottom: 6 },
+  modalTitle: { 
+    fontSize: 20, 
+    fontWeight: "700",
+    color: "#10316B"
+  },
+  form: { 
+    padding: 20, 
+    paddingBottom: 80 
+  },
+  sectionHeader: {
+    fontWeight: "700",
+    fontSize: 17,
+    marginTop: 20,
+    marginBottom: 10,
+    color: "#10316B"
+  },
   input: {
     borderWidth: 1,
-    borderColor: "#ddd",
+    borderColor: "#CED4DA",
     borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    marginBottom: 10,
-    fontSize: 15,
-    backgroundColor: "#fff",
-  },
-  row: { flexDirection: "row", alignItems: "center" },
-  paymentRow: { flexDirection: "row", marginTop: 6 },
-  paymentOption: {
-    flex: 1,
-    paddingVertical: 10,
-    borderWidth: 1,
-    borderColor: "#ddd",
-    borderRadius: 8,
-    alignItems: "center",
-    justifyContent: "center",
-    marginRight: 8,
-  },
-  paymentSelected: { borderColor: "#2874f0", backgroundColor: "#e9f0ff" },
-  paymentText: { color: "#333" },
-  paymentSelectedText: { color: "#2874f0", fontWeight: "700" },
-  orderSummary: {
-    marginTop: 8,
-    flexDirection: "column",
-    justifyContent: "space-between",
     padding: 12,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: "#eee",
-    backgroundColor: "#fafafa",
+    marginBottom: 15,
+    backgroundColor: "#FFFFFF",
+    fontSize: 15,
   },
-  summaryText: { fontWeight: "700", marginBottom: 4 },
+  row: { 
+    flexDirection: "row",
+    marginBottom: 3,
+  },
+  finalTotal: { 
+    fontWeight: "700", 
+    fontSize: 18, 
+    marginVertical: 15, 
+    color: "#DC3545" 
+  },
   confirmBtn: {
-    marginTop: 12,
-    backgroundColor: "#2874f0",
-    paddingVertical: 14,
+    backgroundColor: "#DC3545",
+    padding: 14,
     borderRadius: 10,
     alignItems: "center",
+    shadowColor: "#DC3545",
+    shadowOpacity: 0.5,
+    shadowOffset: { width: 0, height: 4 },
+    shadowRadius: 10,
   },
-  confirmText: { color: "#fff", fontWeight: "700", fontSize: 16 },
+  confirmText: { 
+    color: "#fff", 
+    fontWeight: "700", 
+    fontSize: 18 
+  },
 });
